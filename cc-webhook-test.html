@@ -131,7 +131,7 @@
 <span class="h">webhook-signature</span>: <span class="s">v1,g30x9Qz8kR2...</span>   <span class="c">// HMAC-SHA256 of  webhook-id.webhook-timestamp.body</span>
 
 {
-  <span class="k">"uniqueId"</span>:       <span class="s">"fa6f05cb-8876-4920-9624-a459ccc83a6b"</span>,  <span class="c">// unique per delivery — we de-dup on this</span>
+  <span class="k">"uniqueId"</span>:       <span class="s">"fa6f05cb-8876-4920-9624-a459ccc83a6b"</span>,  <span class="c">// unique within its location.id — we de-dup on the pair</span>
   <span class="k">"ticketNumber"</span>:   <span class="s">"1001"</span>,
   <span class="k">"ticketDateTime"</span>: <span class="s">"2026-08-12T13:45:13Z"</span>,
   <span class="k">"location"</span>:       { <span class="k">"id"</span>: <span class="s">"LOC-1"</span>, <span class="k">"name"</span>: <span class="s">"North Plant"</span> },  <span class="c">// id routes to the on-site NVR</span>
@@ -217,7 +217,7 @@
         <div class="field"><label>location.name</label><input id="fLocationName" value="North Plant" spellcheck="false"></div>
       </div>
       <div class="row">
-        <div class="field"><label>uniqueId <span style="text-transform:none;font-weight:400;color:var(--faint)">(auto per send — we de-dup on this)</span></label><input id="fUniqueId" spellcheck="false"></div>
+        <div class="field"><label>uniqueId <span style="text-transform:none;font-weight:400;color:var(--faint)">(auto per send — we de-dup on it within the location.id)</span></label><input id="fUniqueId" spellcheck="false"></div>
         <div class="field"><label>ticketDateTime <span style="text-transform:none;font-weight:400;color:var(--faint)">(ISO-8601, defaults to now)</span></label><input id="fTicketDateTime" spellcheck="false"></div>
       </div>
       <div class="field">
@@ -242,6 +242,7 @@
         <button class="ghost" onclick="tamper()">Tamper with body</button>
         <button class="ghost" onclick="oldTs()">Set old timestamp (replay)</button>
         <button class="ghost" onclick="regenGuid()">Regenerate uniqueId</button>
+        <button class="ghost" onclick="oversize()">Oversize body (over 256 KB)</button>
         <button class="ghost" onclick="resetIds()">New delivery id</button>
         <button class="ghost" onclick="resetAll()">Reset</button>
       </div>
@@ -321,7 +322,7 @@ curl -sS -w '\nHTTP %{http_code}\n' -X POST "$BASE/sw/webhooks/cc" \
     <p class="lede">One JSON object per created ticket — your native ticket schema. We extract the handful of fields we route, de-duplicate, and correlate on; everything else rides onto the ticket as additional data, stored and returned as-is.</p>
     <div class="card">
 <pre class="code">{
-  <span class="k">"uniqueId"</span>:       <span class="s">"123e4567-e89b-12d3-a456-426614174000"</span>,  <span class="c">// per-delivery id — we de-dup on this</span>
+  <span class="k">"uniqueId"</span>:       <span class="s">"123e4567-e89b-12d3-a456-426614174000"</span>,  <span class="c">// unique within its location.id — we de-dup on the pair</span>
   <span class="k">"ticketNumber"</span>:   <span class="s">"1001"</span>,                          <span class="c">// ticket number</span>
   <span class="k">"ticketDateTime"</span>: <span class="s">"2026-08-11T14:03:22Z"</span>,          <span class="c">// when the ticket was created (ISO-8601)</span>
   <span class="k">"location"</span>: { <span class="k">"id"</span>: <span class="s">"LOC-1"</span>, <span class="k">"name"</span>: <span class="s">"North Plant"</span> },  <span class="c">// id routes to the right site's NVR</span>
@@ -343,8 +344,8 @@ curl -sS -w '\nHTTP %{http_code}\n' -X POST "$BASE/sw/webhooks/cc" \
       <table class="data">
         <thead><tr><th>Field</th><th>How we use it</th></tr></thead>
         <tbody>
-          <tr><td><code>uniqueId</code></td><td>Per-delivery id — <b>constant across retries</b> of the same delivery. This is what we de-duplicate on, so send the same <code>uniqueId</code> when you retry.</td></tr>
-          <tr><td><code>ticketNumber</code></td><td>The ticket number — indexed for search, and the anchor we key the on-site camera images to.</td></tr>
+          <tr><td><code>uniqueId</code></td><td>The ticket&rsquo;s id, unique within its site (its <code>location.id</code>) — <b>constant across retries</b> of the same ticket. We de-duplicate on <code>uniqueId</code> within the <code>location.id</code>, so send the same <code>uniqueId</code> when you retry.</td></tr>
+          <tr><td><code>ticketNumber</code></td><td>The ticket number — indexed for search, and the anchor we key the on-site camera images to. A whole number above 0 with no leading zero, up to 30 digits (string or number); anything else gets a 400.</td></tr>
           <tr><td><code>ticketDateTime</code></td><td>When the ticket was created (ISO-8601).</td></tr>
           <tr><td><code>location.id</code></td><td>Which site/plant — how we route the event to the right on-site NVR. <code>location.name</code> is display only.</td></tr>
           <tr><td><code>scaleId</code></td><td>Which scale at that site.</td></tr>
@@ -416,15 +417,16 @@ signature   = base64( HMAC_SHA256( secretBytes, signedContent ) )
         <tbody>
           <tr><td><b>200</b> <code>delivered</code></td><td>Verified, stored, and sent to the site&rsquo;s NVR. We wait up to 3&nbsp;s for the NVR&rsquo;s answer; if it refuses the ticket in that time, the answer is <code>fallback</code> instead.</td><td>No</td></tr>
           <tr><td><b>200</b> <code>fallback</code></td><td>Verified and stored, but not delivered to the NVR when we answered. <code>reason</code> says why: <code>NVR not connected to Dividia</code> or <code>ticket not yet sent to the NVR</code> (we still send it if the NVR connects within 2&nbsp;minutes of its arrival; after that it is not sent, because the NVR photographs the scale when a ticket arrives), <code>NVR has no Scale Watcher POS source on port N</code>, or <code>scaleId not in the site&rsquo;s scale map</code>.</td><td>No</td></tr>
-          <tr><td><b>200</b> <code>duplicate</code></td><td>We've already processed this <code>uniqueId</code> — safely ignored.</td><td>No</td></tr>
+          <tr><td><b>200</b> <code>duplicate</code></td><td>We've already processed this <code>uniqueId</code> for this <code>location.id</code> — safely ignored.</td><td>No</td></tr>
           <tr><td><b>200</b> <code>failed</code></td><td>Verified, but the <code>location.id</code> didn't match a site we've mapped for you, so nothing was routed.</td><td>No — fix the <code>location.id</code></td></tr>
           <tr><td><b>400</b></td><td>The payload failed validation, e.g. a missing <code>uniqueId</code> or a field over its length. The <code>error</code> field names the problem.</td><td>No — fix the payload</td></tr>
           <tr><td><b>401</b></td><td>Missing headers, unknown <code>Dividia-Customer-Id</code>, bad signature, or a timestamp outside the &plusmn;5&nbsp;min window.</td><td>No — fix signing / headers / clock</td></tr>
+          <tr><td><b>413</b></td><td>The body is over 256&nbsp;KB (a real ticket is under 1&nbsp;KB). We read none of it.</td><td>No — send a smaller ticket</td></tr>
           <tr><td><b>429</b></td><td>Rate limited.</td><td>Yes, after a short backoff</td></tr>
           <tr><td><b>5xx</b></td><td>A transient problem on our side.</td><td>Yes</td></tr>
         </tbody>
       </table>
-      <div class="callout why"><b>A 200 means we received and verified your request &mdash; read the <code class="inline">status</code> field for the outcome.</b> <code class="inline">delivered</code> and <code class="inline">fallback</code> are stored; <code class="inline">duplicate</code> is ignored; <code class="inline">failed</code> means we couldn't route it (almost always a <code class="inline">location.id</code> we haven't mapped yet). We store the ticket before answering, then wait up to 3&nbsp;seconds for the NVR&rsquo;s answer, so the status says what happened. <b>Retry only on 429 and 5xx</b> &mdash; those are the transient ones; our de-duplication on <code class="inline">uniqueId</code> makes an occasional duplicate harmless.</div>
+      <div class="callout why"><b>A 200 means we received and verified your request &mdash; read the <code class="inline">status</code> field for the outcome.</b> <code class="inline">delivered</code> and <code class="inline">fallback</code> are stored; <code class="inline">duplicate</code> is ignored; <code class="inline">failed</code> means we couldn't route it (almost always a <code class="inline">location.id</code> we haven't mapped yet). We store the ticket before answering, then wait up to 3&nbsp;seconds for the NVR&rsquo;s answer, so the status says what happened. <b>Retry only on 429 and 5xx</b> &mdash; those are the transient ones; our de-duplication on <code class="inline">uniqueId</code> within each <code class="inline">location.id</code> makes an occasional duplicate harmless.</div>
     </div>
   </details>
 
@@ -435,7 +437,7 @@ signature   = base64( HMAC_SHA256( secretBytes, signedContent ) )
     <div class="card">
       <ul class="clean">
         <li><span class="num-badge">1</span><div><b>Identify</b> the customer from the <code class="inline">Dividia-Customer-Id</code> header, then <b>verify</b> the signature over the raw body with that customer's secret. Anything that fails is rejected with a 401 before we store anything.</div></li>
-        <li><span class="num-badge">2</span><div><b>De-duplicate</b> on the ticket's <code class="inline">uniqueId</code>, so retries are safe.</div></li>
+        <li><span class="num-badge">2</span><div><b>De-duplicate</b> on the ticket's <code class="inline">uniqueId</code> within its <code class="inline">location.id</code>, so retries are safe.</div></li>
         <li><span class="num-badge">3</span><div><b>Store</b> the ticket against the customer and site.</div></li>
         <li><span class="num-badge">4</span><div><b>Send</b> the ticket to the site&rsquo;s NVR on the port its <code class="inline">scaleId</code> is mapped to, within 2 minutes of its arrival; the NVR captures images from that scale&rsquo;s cameras.</div></li>
       </ul>
@@ -523,7 +525,9 @@ urllib.request.urlopen(req)</pre>
 
 <script>
 (function(){
-  var seenIds = {};              // session dedup memory
+  var seenIds = {};              // session dedup memory, keyed by location.id + uniqueId (per site)
+  var BODY_LIMIT = 256 * 1024;   // the ticket address reads at most 256 KB (bytes); over it: 413
+  var TICKET_NUMBER = /^[1-9][0-9]{0,29}$/;   // a whole number above 0, no leading zero, up to 30 digits
   function $(id){ return document.getElementById(id); }
   function enc(s){ return new TextEncoder().encode(s); }
   function b64ToBytes(b64){
@@ -650,6 +654,13 @@ urllib.request.urlopen(req)</pre>
     $('fTicketNumber').value = (v+9).toString();
     esc('verOut','<span class="warnc">Body changed AFTER signing (ticketNumber bumped). Click Verify (do not re-sign) to see the signature fail.</span>');
   };
+  window.oversize = function(){
+    // A ticket body over the 256 KB cap: pad the additional data so the signed body passes it.
+    var extra; try{ extra = JSON.parse(($('fData').value || '').trim() || '{}'); }catch(e){ extra = {}; }
+    extra.padding = new Array(BODY_LIMIT + 1).join('x');
+    $('fData').value = JSON.stringify(extra, null, 2);
+    esc('verOut','<span class="warnc">Additional data padded past 256 KB. Sign, then Verify to see the 413.</span>');
+  };
   window.resetAll = function(){ location.reload(); };
 
   // Any in-page link (#...) — nav OR body prose — opens the section it points at
@@ -700,7 +711,8 @@ urllib.request.urlopen(req)</pre>
         '<span class="hl">webhook-id</span>: ' + escapeHtml(id) + '\n' +
         '<span class="hl">webhook-timestamp</span>: ' + escapeHtml(ts) + '\n' +
         '<span class="hl">webhook-signature</span>: v1,' + escapeHtml(signature) + '\n\n' +
-        escapeHtml(body);
+        // An oversize body is shown cut, so the preview stays readable; the full body is what was signed.
+        (body.length > 4000 ? escapeHtml(body.slice(0, 1500)) + '\n<span class="dim">... (' + Math.ceil(enc(body).length/1024) + ' KB in all; preview cut)</span>' : escapeHtml(body));
       esc('reqOut', out);
       esc('verOut','<span class="dim">Signed. Now click "Verify (simulate our endpoint)".</span>');
     }catch(e){ esc('reqOut','<span class="fail">Error: '+escapeHtml(String(e))+'</span>'); }
@@ -714,6 +726,11 @@ urllib.request.urlopen(req)</pre>
     try{ body = JSON.stringify(buildPayload(), null, 2); }   // recompute from CURRENT fields (same pretty form we signed)
     catch(e){ esc('verOut','<span class="fail">Additional data is not valid JSON.</span>'); return; }
     var custId = $('customerId').value;
+
+    // 0. body size: over 256 KB is refused before anything else is checked
+    var size = enc(body).length;
+    if(size > BODY_LIMIT){ finish('413','Body is '+Math.ceil(size/1024)+' KB; the limit is 256 KB. Nothing was read or stored.'); return; }
+    step(true,'Body within 256 KB ('+Math.ceil(size/1024)+' KB)');
 
     // 1. customer header + signature headers present
     if(!custId){ esc('verOut','<span class="fail">401</span> Missing Dividia-Customer-Id header — set a customer id.'); return; }
@@ -743,11 +760,19 @@ urllib.request.urlopen(req)</pre>
     try{ obj = JSON.parse(body); }
     catch(e){ finish('400','Body is not valid JSON'); return; }
     // create-only integration: no event type to check
+    if(!obj.uniqueId){ finish('400','Invalid unique id'); return; }
+    var tn = obj.ticketNumber;
+    if(!(typeof tn === 'string' || typeof tn === 'number') || !TICKET_NUMBER.test(String(tn))){
+      step(false,'ticketNumber is a whole number above 0, no leading zero, up to 30 digits');
+      finish('400','Invalid ticket number (expected a whole number above 0 with no leading zero, up to 30 digits)'); return;
+    }
+    step(true,'Payload valid (uniqueId, ticketNumber '+escapeHtml(String(tn))+')');
 
-    // 5. de-duplicate on the ticket uniqueId (constant across retries)
-    var dedupKey = obj.uniqueId || id;
-    if(seenIds[dedupKey]){ step(true,'uniqueId seen before'); finish('200','duplicate (already processed — ignored)'); return; }
-    step(true,'uniqueId is new ('+escapeHtml(String(obj.uniqueId||'(none)'))+')');
+    // 5. de-duplicate on uniqueId within the location.id (constant across retries)
+    var dedupLoc = (obj.location && obj.location.id != null) ? String(obj.location.id) : '';
+    var dedupKey = dedupLoc + '\n' + obj.uniqueId;
+    if(seenIds[dedupKey]){ step(true,'uniqueId seen before for this location.id'); finish('200','duplicate (already processed for this location.id — ignored)'); return; }
+    step(true,'uniqueId is new for location.id '+escapeHtml(dedupLoc||'(none)')+' ('+escapeHtml(String(obj.uniqueId))+')');
 
     // 6. routing — location.id maps to the on-site NVR
     var locId = obj.location && obj.location.id;
