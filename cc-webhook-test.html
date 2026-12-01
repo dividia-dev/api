@@ -122,7 +122,7 @@
     <h2><span class="num">&#9889;</span> Try it <span class="tryit-note">&mdash; one signed JSON POST per ticket. Fill the fields, <b>Sign</b>, then <b>Verify</b> to run the same checks our endpoint runs; nothing is sent from this page.</span></h2>
     <details class="spec" open style="margin:0 0 14px">
       <summary>Request format</summary>
-      <p style="margin:2px 0 8px;font-size:13px;color:var(--muted)">The full POST — headers and your native ticket JSON. We route on <code class="inline">location.id</code> (&rarr; site) + <code class="inline">scaleId</code> (&rarr; scale, matched exactly, case-sensitive), de-duplicate on <code class="inline">uniqueId</code>, and carry the rest onto the ticket. The <code class="inline">webhook-*</code> headers are the <a href="#auth" style="color:var(--indigo)">Standard Webhooks signature</a>. Collapse this to bring the sandbox up.</p>
+      <p style="margin:2px 0 8px;font-size:13px;color:var(--muted)">The full POST — headers and your native ticket JSON. We route on <code class="inline">location.id</code> (&rarr; site) + <code class="inline">scaleId</code> (&rarr; scale, matched exactly, case-sensitive), de-duplicate on <code class="inline">uniqueId</code> within its <code class="inline">location.id</code>, and carry the rest onto the ticket. The <code class="inline">webhook-*</code> headers are the <a href="#auth" style="color:var(--indigo)">Standard Webhooks signature</a>. Collapse this to bring the sandbox up.</p>
 <pre class="code"><span class="k">POST</span> https://api-staging.cloud.dividia.net/sw/webhooks/cc
 <span class="h">Content-Type</span>: application/json
 <span class="h">Dividia-Customer-Id</span>: <span class="s">00000000-0000-0000-0000-000000000000</span>
@@ -789,7 +789,7 @@ urllib.request.urlopen(req)</pre>
 
     // 5. de-duplicate on uniqueId within the location.id (constant across retries)
     var dedupLoc = (obj.location && obj.location.id != null) ? String(obj.location.id) : '';
-    var dedupKey = custId + ':' + dedupLoc + '\n' + obj.uniqueId;   // per customer and location.id, as Dividia keys it
+    var dedupKey = JSON.stringify([custId, dedupLoc, String(obj.uniqueId)]);   // per customer and location.id, as Dividia keys it
     if(seenIds[dedupKey]){ step(true,'uniqueId seen before for this location.id'); finish('200','duplicate (already processed for this location.id — ignored)'); return; }
     step(true,'uniqueId is new for location.id '+escapeHtml(dedupLoc||'(none)')+' ('+escapeHtml(String(obj.uniqueId))+')');
 
@@ -801,7 +801,7 @@ urllib.request.urlopen(req)</pre>
     step(true,'Routing target present (location.id '+escapeHtml(String(locId))+', scaleId '+escapeHtml(String(obj.scaleId||''))+')');
 
     seenIds[dedupKey] = true;
-    finish('200','checks passed — Dividia would store this ticket and route it by location.id (ticket '+escapeHtml(String(obj.ticketNumber||''))+')');
+    finish('200','checks passed — Dividia would store this ticket and route it by location.id (ticket '+String(obj.ticketNumber)+')');   // finish() escapes
 
     function finish(code,msg){
       var cls = code[0]==='2' ? 'pass' : (code[0]==='4' ? 'warnc':'fail');
