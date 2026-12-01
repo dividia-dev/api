@@ -475,7 +475,7 @@ const PAGE = `<!DOCTYPE html>
     var state = j && j.status, reason = (j && (j.reason || j.error)) || '';
     if (status === 200 && state === 'delivered') return ['ok', 'Dividia has the ticket and delivered it to the site. Done.'];
     if (status === 200 && state === 'fallback') return ['ok', 'Dividia has the ticket. The site was not reached just now (' + reason + '). Done.'];
-    if (status === 200 && state === 'duplicate') return ['ok', 'Dividia already had this uniqueId. Done.'];
+    if (status === 200 && state === 'duplicate') return ['ok', 'Dividia already had this uniqueId for this location.id. Done.'];
     if (status === 200 && state === 'failed') return ['warn', 'Dividia does not have this location.id set up (' + reason + '). Do not resend.'];
     if (status === 400) return ['bad', 'The body is wrong: ' + reason + '. Fix it, then send.'];
     if (status === 401) return ['bad', 'Wrong Customer ID or secret (' + reason + '). Stop and check both values on your server.'];

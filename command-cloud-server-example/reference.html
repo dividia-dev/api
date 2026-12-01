@@ -78,7 +78,7 @@ Content-Type: application/json
   <tr><th>Answer</th><th>Meaning</th><th>What to do</th></tr>
   <tr><td><code>200 {"status":"delivered"}</code></td><td>Dividia has the ticket and sent it to the site.</td><td>Done.</td></tr>
   <tr><td><code>200 {"status":"fallback"}</code></td><td>Dividia has the ticket. The site or scale was not reached just now; <code>reason</code> says why.</td><td>Done.</td></tr>
-  <tr><td><code>200 {"status":"duplicate"}</code></td><td>Dividia already had this <code>uniqueId</code>.</td><td>Done.</td></tr>
+  <tr><td><code>200 {"status":"duplicate"}</code></td><td>Dividia already had this <code>uniqueId</code> for this <code>location.id</code>.</td><td>Done.</td></tr>
   <tr><td><code>200 {"status":"failed"}</code></td><td>The <code>location.id</code> is not set up at Dividia.</td><td>Do not resend. Check the <code>location.id</code>.</td></tr>
   <tr><td><code>400</code></td><td>The body is wrong. The message names the field. A <code>ticketNumber</code> is a whole number above 0 with no leading zero.</td><td>Fix it, then send.</td></tr>
   <tr><td><code>401</code></td><td>Wrong Customer ID or secret.</td><td>Stop and check both values.</td></tr>

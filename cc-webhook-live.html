@@ -101,7 +101,7 @@
     <h2>Step 2 &middot; The body: the ticket</h2>
     <p class="lede">The body is the ticket, as JSON. These fields matter to Dividia; send everything else your ticket has too.</p>
     <table class="plain">
-      <tr><td><code>uniqueId</code></td><td>The ticket's own id. New for every ticket: a second ticket with the same <code>uniqueId</code> is ignored, so resending is safe.</td></tr>
+      <tr><td><code>uniqueId</code></td><td>The ticket's own id. New for every ticket: a second ticket with the same <code>uniqueId</code> for the same <code>location.id</code> is ignored, so resending is safe.</td></tr>
       <tr><td><code>ticketNumber</code></td><td>The ticket number. Required.</td></tr>
       <tr><td><code>ticketDateTime</code></td><td>The ticket's date and time</td></tr>
       <tr><td><code>location.id</code></td><td>Which site the ticket is for</td></tr>
@@ -195,8 +195,8 @@
       <li><code>delivered</code>: the site has the ticket and photographs the scale</li>
       <li><code>fallback</code>: stored without photos (the reason says why)</li>
       <li><code>failed</code>: this <code>location.id</code> is not set up</li>
-      <li><code>duplicate</code>: Dividia already has this <code>uniqueId</code> (what sending the same ticket again gets; press <b>New ticket</b> for a new one)</li>
-      <li>A 400 or 401 means fix the request. A 429 or 5xx means send it again with the same <code>uniqueId</code>.</li>
+      <li><code>duplicate</code>: Dividia already has this <code>uniqueId</code> for this <code>location.id</code> (what sending the same ticket again gets; press <b>New ticket</b> for a new one)</li>
+      <li>A 400 or 401 means fix the request. A 413 means the body is over 256&nbsp;KB: send a smaller ticket. A 429 or 5xx means send it again with the same <code>uniqueId</code>.</li>
     </ul>
   </div>
 
@@ -407,7 +407,7 @@ print(*send_ticket({
     var err = obj && obj.error ? String(obj.error.message || obj.error) : '';
     if (code === 200 && st === 'delivered') return { level: 'pass', title: '✓ Delivered to the NVR',
       detail: "Verified, stored, and sent to the site's NVR on this scale's port. The NVR photographs the scale now; the completed transaction, with images, shows in Scale Watcher within about two minutes. Read it back below." };
-    if (code === 200 && st === 'duplicate') return { level: 'warn', title: 'Duplicate: this uniqueId was already received',
+    if (code === 200 && st === 'duplicate') return { level: 'warn', title: 'Duplicate: this uniqueId was already received for this location.id',
       detail: 'Nothing new was stored' + (reason ? ' (' + reason + ')' : '') + '. This is the answer a retry of a received ticket gets.' };
     if (code === 200 && st === 'fallback') return { level: 'warn', title: 'Stored, but not delivered to the NVR: ' + (reason || 'no reason given'), detail: fallbackNext(reason) };
     if (code === 200 && st === 'failed') return { level: 'fail', title: 'Not routed: ' + (reason || 'failed'),
@@ -415,6 +415,8 @@ print(*send_ticket({
     if (code === 400) return { level: 'fail', title: 'Rejected: ' + (err || 'invalid payload'), detail: 'The payload failed validation; the error names the field. Fix it. Do not retry it unchanged.' };
     if (code === 401) return { level: 'fail', title: 'Rejected: ' + (err || 'unauthorized'),
       detail: 'Missing headers, an unknown Dividia-Customer-Id, a signature that does not match (a wrong secret, or the body changed after signing), or a clock more than 5 minutes off. Check the customer id and the secret.' };
+    if (code === 413) return { level: 'fail', title: 'Too large (HTTP 413): the body is over 256 KB',
+      detail: 'Dividia stored nothing. A real ticket is under 1 KB. Send a smaller ticket; retrying this one gets 413 again.' };
     if (code === 429) return { level: 'warn', title: 'Rate limited (HTTP 429)', detail: 'Retry after a short backoff.' };
     if (code >= 500) return { level: code === 503 ? 'warn' : 'fail', title: 'HTTP ' + code + (err ? ': ' + err : ''),
       detail: 'A transient problem on our side. Retry with the same uniqueId; de-duplication makes that safe.' };
