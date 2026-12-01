@@ -101,7 +101,7 @@
     <h2>Step 2 &middot; The body: the ticket</h2>
     <p class="lede">The body is the ticket, as JSON. These fields matter to Dividia; send everything else your ticket has too.</p>
     <table class="plain">
-      <tr><td><code>uniqueId</code></td><td>The ticket's own id. New for every ticket: a second ticket with the same <code>uniqueId</code> is ignored, so resending is safe.</td></tr>
+      <tr><td><code>uniqueId</code></td><td>The ticket's own id. New for every ticket: a second ticket with the same <code>uniqueId</code> for the same <code>location.id</code> is ignored, so resending is safe.</td></tr>
       <tr><td><code>ticketNumber</code></td><td>The ticket number. Required.</td></tr>
       <tr><td><code>ticketDateTime</code></td><td>The ticket's date and time</td></tr>
       <tr><td><code>location.id</code></td><td>Which site the ticket is for</td></tr>
@@ -416,7 +416,7 @@ print(*send_ticket({
     if (code === 401) return { level: 'fail', title: 'Rejected: ' + (err || 'unauthorized'),
       detail: 'Missing headers, an unknown Dividia-Customer-Id, a signature that does not match (a wrong secret, or the body changed after signing), or a clock more than 5 minutes off. Check the customer id and the secret.' };
     if (code === 413) return { level: 'fail', title: 'Too large (HTTP 413): the body is over 256 KB',
-      detail: 'Dividia read none of it and stored nothing. A real ticket is under 1 KB. Send a smaller ticket; retrying this one gets 413 again.' };
+      detail: 'Dividia stored nothing. A real ticket is under 1 KB. Send a smaller ticket; retrying this one gets 413 again.' };
     if (code === 429) return { level: 'warn', title: 'Rate limited (HTTP 429)', detail: 'Retry after a short backoff.' };
     if (code >= 500) return { level: code === 503 ? 'warn' : 'fail', title: 'HTTP ' + code + (err ? ': ' + err : ''),
       detail: 'A transient problem on our side. Retry with the same uniqueId; de-duplication makes that safe.' };

@@ -345,7 +345,7 @@ curl -sS -w '\nHTTP %{http_code}\n' -X POST "$BASE/sw/webhooks/cc" \
         <thead><tr><th>Field</th><th>How we use it</th></tr></thead>
         <tbody>
           <tr><td><code>uniqueId</code></td><td>The ticket&rsquo;s id, unique within its site (its <code>location.id</code>) — <b>constant across retries</b> of the same ticket. We de-duplicate on <code>uniqueId</code> within the <code>location.id</code>, so send the same <code>uniqueId</code> when you retry.</td></tr>
-          <tr><td><code>ticketNumber</code></td><td>The ticket number — indexed for search, and the anchor we key the on-site camera images to. A whole number above 0 with no leading zero, up to 30 digits (string or number); anything else gets a 400.</td></tr>
+          <tr><td><code>ticketNumber</code></td><td>The ticket number — indexed for search, and the anchor we key the on-site camera images to. A whole number above 0 with no leading zero, up to 30 digits; anything else gets a 400. Send it as a string: a JSON number keeps only about 15 digits exactly.</td></tr>
           <tr><td><code>ticketDateTime</code></td><td>When the ticket was created (ISO-8601).</td></tr>
           <tr><td><code>location.id</code></td><td>Which site/plant — how we route the event to the right on-site NVR. <code>location.name</code> is display only.</td></tr>
           <tr><td><code>scaleId</code></td><td>Which scale at that site.</td></tr>
@@ -402,7 +402,7 @@ signature   = base64( HMAC_SHA256( secretBytes, signedContent ) )
 <span class="h">webhook-id</span>:        msg_2f8a...        <span class="c">// your unique delivery id</span>
 <span class="h">webhook-timestamp</span>: 1754838245        <span class="c">// unix seconds</span>
 <span class="h">webhook-signature</span>: v1,g30x... </pre>
-      <div class="callout why"><b>Why sign <code class="inline">id.timestamp.body</code> and not just the body?</b> Binding the <em>timestamp</em> into the signature is what enables replay protection — we reject anything whose timestamp is outside a &plusmn;5&nbsp;minute window, so a captured request can't be replayed later. Binding the <em>id</em> lets us de-duplicate retries safely.</div>
+      <div class="callout why"><b>Why sign <code class="inline">id.timestamp.body</code> and not just the body?</b> Binding the <em>timestamp</em> into the signature is what enables replay protection — we reject anything whose timestamp is outside a &plusmn;5&nbsp;minute window, so a captured request can't be replayed later. Binding the <em>id</em> ties the signature to that one message. (Retries are de-duplicated on the ticket&rsquo;s <code class="inline">uniqueId</code> within its <code class="inline">location.id</code>, not on <code class="inline">webhook-id</code>.)</div>
       <div class="callout note"><b>We verify over the exact raw bytes</b> you sent — so serialize your JSON once and sign that exact string. Re-serializing (different key order or spacing) after signing will change the bytes and break verification.</div>
     </div>
   </details>
@@ -421,7 +421,7 @@ signature   = base64( HMAC_SHA256( secretBytes, signedContent ) )
           <tr><td><b>200</b> <code>failed</code></td><td>Verified, but the <code>location.id</code> didn't match a site we've mapped for you, so nothing was routed.</td><td>No — fix the <code>location.id</code></td></tr>
           <tr><td><b>400</b></td><td>The payload failed validation, e.g. a missing <code>uniqueId</code> or a field over its length. The <code>error</code> field names the problem.</td><td>No — fix the payload</td></tr>
           <tr><td><b>401</b></td><td>Missing headers, unknown <code>Dividia-Customer-Id</code>, bad signature, or a timestamp outside the &plusmn;5&nbsp;min window.</td><td>No — fix signing / headers / clock</td></tr>
-          <tr><td><b>413</b></td><td>The body is over 256&nbsp;KB (a real ticket is under 1&nbsp;KB). We read none of it.</td><td>No — send a smaller ticket</td></tr>
+          <tr><td><b>413</b></td><td>The body is over 256&nbsp;KB (a real ticket is under 1&nbsp;KB). Nothing was stored.</td><td>No — send a smaller ticket</td></tr>
           <tr><td><b>429</b></td><td>Rate limited.</td><td>Yes, after a short backoff</td></tr>
           <tr><td><b>5xx</b></td><td>A transient problem on our side.</td><td>Yes</td></tr>
         </tbody>
@@ -528,6 +528,28 @@ urllib.request.urlopen(req)</pre>
   var seenIds = {};              // session dedup memory, keyed by location.id + uniqueId (per site)
   var BODY_LIMIT = 256 * 1024;   // the ticket address reads at most 256 KB (bytes); over it: 413
   var TICKET_NUMBER = /^[1-9][0-9]{0,29}$/;   // a whole number above 0, no leading zero, up to 30 digits
+  // What a latin1 (Windows-1252) column holds: ASCII, U+00A0-U+00FF and its 27 extras at 0x80-0x9F.
+  var OUTSIDE_1252 = new RegExp('[^\\u0000-\\u007f\\u00a0-\\u00ff\u20ac\u201a\u0192\u201e\u2026\u2020\u2021\u02c6\u2030\u0160\u2039\u0152\u017d\u2018\u2019\u201c\u201d\u2022\u2013\u2014\u02dc\u2122\u0161\u203a\u0153\u017e\u0178]', 'u');
+  function isStrOrNum(v){ return typeof v === 'string' || (typeof v === 'number' && isFinite(v)); }
+  // The same checks, in the same order, as Dividia's endpoint; null when the ticket passes.
+  function payloadError(p){
+    if(!p || typeof p !== 'object' || Array.isArray(p)) return 'Invalid webhook payload';
+    if(!isStrOrNum(p.uniqueId) || String(p.uniqueId).trim() === '' || String(p.uniqueId).length > 100) return 'Invalid unique id';
+    if(OUTSIDE_1252.test(String(p.uniqueId))) return 'Invalid unique id (a character outside Windows-1252)';
+    if(!(typeof p.ticketNumber === 'string' || typeof p.ticketNumber === 'number') || !TICKET_NUMBER.test(String(p.ticketNumber)))
+      return 'Invalid ticket number (expected a whole number above 0 with no leading zero, up to 30 digits)';
+    if(p.ticketDateTime !== undefined && (!(typeof p.ticketDateTime === 'string' || typeof p.ticketDateTime === 'number') || !isFinite(new Date(p.ticketDateTime).getTime())))
+      return 'Invalid timestamp';
+    if(p.scaleId !== undefined && p.scaleId !== null && (!(typeof p.scaleId === 'string' || typeof p.scaleId === 'number') || Array.from(String(p.scaleId)).length > 64))
+      return 'Invalid scale id';
+    if(p.location !== undefined && p.location !== null){
+      if(typeof p.location !== 'object' || Array.isArray(p.location)) return 'Invalid location';
+      var lid = p.location.id;
+      if(lid !== undefined && lid !== null && (!(typeof lid === 'string' || typeof lid === 'number') || String(lid).length > 64)) return 'Invalid location id';
+      if(lid !== undefined && lid !== null && OUTSIDE_1252.test(String(lid))) return 'Invalid location id (a character outside Windows-1252)';
+    }
+    return null;
+  }
   function $(id){ return document.getElementById(id); }
   function enc(s){ return new TextEncoder().encode(s); }
   function b64ToBytes(b64){
@@ -656,7 +678,8 @@ urllib.request.urlopen(req)</pre>
   };
   window.oversize = function(){
     // A ticket body over the 256 KB cap: pad the additional data so the signed body passes it.
-    var extra; try{ extra = JSON.parse(($('fData').value || '').trim() || '{}'); }catch(e){ extra = {}; }
+    var extra; try{ extra = JSON.parse(($('fData').value || '').trim() || '{}'); }catch(e){ esc('verOut','<span class="fail">Additional data is not valid JSON. Fix it first.</span>'); return; }
+    if(!extra || typeof extra !== 'object' || Array.isArray(extra)){ esc('verOut','<span class="fail">Additional data must be a JSON object ({ ... }) to add the padding to.</span>'); return; }
     extra.padding = new Array(BODY_LIMIT + 1).join('x');
     $('fData').value = JSON.stringify(extra, null, 2);
     esc('verOut','<span class="warnc">Additional data padded past 256 KB. Sign, then Verify to see the 413.</span>');
@@ -729,7 +752,7 @@ urllib.request.urlopen(req)</pre>
 
     // 0. body size: over 256 KB is refused before anything else is checked
     var size = enc(body).length;
-    if(size > BODY_LIMIT){ finish('413','Body is '+Math.ceil(size/1024)+' KB; the limit is 256 KB. Nothing was read or stored.'); return; }
+    if(size > BODY_LIMIT){ finish('413','Body is '+Math.ceil(size/1024)+' KB; the limit is 256 KB. Nothing was stored.'); return; }
     step(true,'Body within 256 KB ('+Math.ceil(size/1024)+' KB)');
 
     // 1. customer header + signature headers present
@@ -760,23 +783,21 @@ urllib.request.urlopen(req)</pre>
     try{ obj = JSON.parse(body); }
     catch(e){ finish('400','Body is not valid JSON'); return; }
     // create-only integration: no event type to check
-    if(!obj.uniqueId){ finish('400','Invalid unique id'); return; }
-    var tn = obj.ticketNumber;
-    if(!(typeof tn === 'string' || typeof tn === 'number') || !TICKET_NUMBER.test(String(tn))){
-      step(false,'ticketNumber is a whole number above 0, no leading zero, up to 30 digits');
-      finish('400','Invalid ticket number (expected a whole number above 0 with no leading zero, up to 30 digits)'); return;
-    }
-    step(true,'Payload valid (uniqueId, ticketNumber '+escapeHtml(String(tn))+')');
+    var invalid = payloadError(obj);
+    if(invalid){ step(false,'Payload checks (uniqueId, ticketNumber, ticketDateTime, scaleId, location)'); finish('400',invalid); return; }
+    step(true,'Payload valid (uniqueId, ticketNumber '+escapeHtml(String(obj.ticketNumber))+')');
 
     // 5. de-duplicate on uniqueId within the location.id (constant across retries)
     var dedupLoc = (obj.location && obj.location.id != null) ? String(obj.location.id) : '';
-    var dedupKey = dedupLoc + '\n' + obj.uniqueId;
+    var dedupKey = custId + ':' + dedupLoc + '\n' + obj.uniqueId;   // per customer and location.id, as Dividia keys it
     if(seenIds[dedupKey]){ step(true,'uniqueId seen before for this location.id'); finish('200','duplicate (already processed for this location.id — ignored)'); return; }
     step(true,'uniqueId is new for location.id '+escapeHtml(dedupLoc||'(none)')+' ('+escapeHtml(String(obj.uniqueId))+')');
 
     // 6. routing — location.id maps to the on-site NVR
     var locId = obj.location && obj.location.id;
-    if(!locId){ finish('200','failed (no location.id / routing target in payload)'); return; }
+    // A ticket with no location.id goes to the customer's own NVR, if that customer id has one; the sandbox assumes it
+    // has none. A failed ticket is final: the same one sent again is answered duplicate.
+    if(locId === undefined || locId === null || locId === ''){ seenIds[dedupKey] = true; finish('200','failed (no location.id, and this sandbox assumes your customer id has no NVR of its own)'); return; }
     step(true,'Routing target present (location.id '+escapeHtml(String(locId))+', scaleId '+escapeHtml(String(obj.scaleId||''))+')');
 
     seenIds[dedupKey] = true;
