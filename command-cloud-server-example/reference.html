@@ -73,6 +73,7 @@ Content-Type: application/json
   <span class="tic">"scaleId": "&lt;scaleId&gt;"</span>                                       <span class="why">picks the scale</span>
 }</pre>
 <p>Only <code>uniqueId</code> and <code>ticketNumber</code> are required. The same <code>uniqueId</code> never creates a second ticket, so sending a ticket again is always safe.</p>
+<p>Weight units (<code>uom</code>, any case): <code>lb</code>, <code>lbs</code>, <code>kg</code>, <code>kgs</code>; <code>TN</code>, <code>ton</code>, <code>tons</code> are US tons (2,000 lb); <code>t</code>, <code>tonne</code>, <code>tonnes</code>, <code>MT</code> are metric tonnes (1,000 kg). Any other <code>uom</code> is kept and shown as sent.</p>
 <h3>Dividia's answer, and what to do</h3>
 <table>
   <tr><th>Answer</th><th>Meaning</th><th>What to do</th></tr>

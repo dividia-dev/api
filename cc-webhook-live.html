@@ -28,7 +28,7 @@
   .field{flex:1 1 260px;display:flex;flex-direction:column;margin:5px 0;min-width:0}
   label{font-size:12px;font-weight:600;color:#334155;margin-bottom:3px}
   label span{font-weight:400;color:var(--muted)}
-  input,textarea{font-family:var(--mono);font-size:13px;padding:7px 9px;border:1px solid #cbd5e1;border-radius:7px;background:#fff;color:var(--ink);width:100%}
+  input,textarea,select{font-family:var(--mono);font-size:13px;padding:7px 9px;border:1px solid #cbd5e1;border-radius:7px;background:#fff;color:var(--ink);width:100%}
   textarea{min-height:130px;resize:vertical;line-height:1.45}
   .btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
   button{font-size:13.5px;font-weight:600;border-radius:8px;padding:9px 14px;cursor:pointer;border:1px solid transparent}
@@ -175,7 +175,14 @@
       </div>
       <div class="row">
         <div class="field"><label for="locationName">location.name <span>(display only)</span></label><input id="locationName" spellcheck="false"></div>
+        <div class="field"><label for="uom">Weight unit <span>(the sample's uom; New ticket applies it)</span></label><select id="uom">
+          <option value="TN" selected>TN: truck in lb, quantity in US tons</option>
+          <option value="lb">lb: truck and quantity in lb</option>
+          <option value="kg">kg: truck and quantity in kg</option>
+          <option value="t">t: truck in kg, quantity in metric tonnes</option>
+        </select></div>
       </div>
+      <p class="note" style="margin:0 0 10px">Dividia reads these <code>uom</code> codes in any case: <code>lb</code>, <code>lbs</code>, <code>kg</code>, <code>kgs</code>; <code>TN</code>, <code>ton</code>, <code>tons</code> = US tons (2,000 lb); <code>t</code>, <code>tonne</code>, <code>tonnes</code>, <code>MT</code> = metric tonnes (1,000 kg). Any other <code>uom</code> is kept and shown as sent.</p>
       <div class="field"><label for="ticketData">The ticket <span>(sent exactly as shown)</span></label><textarea id="ticketData" spellcheck="false" style="min-height:260px"></textarea></div>
     </div>
 
@@ -347,17 +354,28 @@ print(*send_ticket({
   var PROJECTS = ['I-75 Widening', 'Downtown Redevelopment', 'Airport Runway 9', 'River Bridge Ph.2', 'Hwy 20 Resurface'];
   function rInt(a, b){ return Math.floor(a + Math.random() * (b - a + 1)); }
   function rPick(arr){ return arr[Math.floor(Math.random() * arr.length)]; }
+  // The truck's weights and the product quantity in the chosen uom: lb and TN keep the truck in lb, kg and t send it in
+  // kg; the quantity is the net in lb, kg, US tons (TN) or metric tonnes (t).
+  function weighed(grossLb, tareLb, uom){
+    var metric = uom === 'kg' || uom === 't';
+    var scale = function(lb){ return metric ? Math.round(lb * 0.45359237) : lb; };
+    var unit = metric ? 'kg' : 'lb';
+    var w = function(value){ return { value: value, uom: unit }; };
+    var net = scale(grossLb) - scale(tareLb);
+    var quantity = uom === 'TN' ? Math.round((grossLb - tareLb) / 2000 * 10) / 10 : uom === 't' ? Math.round(net / 1000 * 10) / 10 : net;
+    return { gross: w(scale(grossLb)), tare: w(scale(tareLb)), net: w(net), maxGVW: w(scale(80000)), quantity: { value: quantity, uom: uom } };
+  }
   function genTicketData(){
     var tare = rInt(12, 30) * 1000 + rInt(0, 999);
     var gross = tare + rInt(18, 52) * 1000 + rInt(0, 999);
-    var net = gross - tare;
+    var sent = weighed(gross, tare, ($('uom') && $('uom').value) || 'TN');
     return {
       vehicle: { id: 'VEH-' + rInt(1000, 9999), name: rPick(TRUCKS), autoId: 'AVI-' + rInt(100000, 999999),
-        gross: { value: gross, uom: 'lb' }, tare: { value: tare, uom: 'lb' }, net: { value: net, uom: 'lb' }, maxGVW: { value: 80000, uom: 'lb' } },
+        gross: sent.gross, tare: sent.tare, net: sent.net, maxGVW: sent.maxGVW },
       carrier: { id: 'CAR-' + rInt(100, 999), name: rPick(CARRIERS) },
       customer: { id: 'CUS-' + rInt(100, 999), name: rPick(CUSTOMERS) },
       project: { id: 'PRJ-' + rInt(100, 999), name: rPick(PROJECTS) },
-      product: { id: 'PRD-' + rInt(100, 999), name: rPick(PRODUCTS), quantity: { value: Math.round(net / 2000 * 10) / 10, uom: 'ton' } },
+      product: { id: 'PRD-' + rInt(100, 999), name: rPick(PRODUCTS), quantity: sent.quantity },
       orderId: 'ORD-' + rInt(100000, 999999)
     };
   }
@@ -606,6 +624,7 @@ print(*send_ticket({
 
   $('sendBtn').addEventListener('click', send);
   $('newDataBtn').addEventListener('click', function(){ newTicket(); refreshHeaders(); });
+  $('uom').addEventListener('change', function(){ newTicket(); refreshHeaders(); });
   $('calcLink').addEventListener('click', function(){ $('calcDetails').open = true; });   // the link opens the worked-out steps it points to
   $('dataBtn').addEventListener('click', readTicket);
   $('pdfBtn').addEventListener('click', pdf);
