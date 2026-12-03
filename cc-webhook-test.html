@@ -585,7 +585,6 @@ urllib.request.urlopen(req)</pre>
       data.vehicle = Object.assign({}, data.vehicle, { gross: sent.gross, tare: sent.tare, net: sent.net, maxGVW: sent.maxGVW });
       data.product = Object.assign({}, data.product, { quantity: sent.quantity });
       $('fData').value = JSON.stringify(data, null, 2);
-      $('fData').dispatchEvent(new Event('input'));
     });
   });
   function enc(s){ return new TextEncoder().encode(s); }

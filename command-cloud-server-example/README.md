@@ -127,6 +127,9 @@ Open the browser's network view while you press the buttons. The page calls only
 `localhost:8787/tester/...`. No request goes to Dividia from the browser, and neither the Customer ID
 nor the secret is in any request or response.
 
+`node --test server.test.js` (in this folder) checks the `--uom` choices: what each one sends, and that
+any other value stops the example before it starts. It sends nothing.
+
 ## If it does not work
 
 | What you see | Cause | What to do |

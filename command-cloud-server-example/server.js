@@ -385,7 +385,7 @@ const PAGE = `<!DOCTYPE html>
       <tr><td>Site id</td><td id="vLocationId"></td><td><code>--location</code></td><td class="tic">body <code>location.id</code></td><td>the ticket</td></tr>
       <tr><td>Site name</td><td id="vLocationName"></td><td><code>--location-name</code></td><td class="tic">body <code>location.name</code></td><td>the ticket</td></tr>
       <tr><td>Scale id</td><td id="vScaleId"></td><td><code>--scale</code></td><td class="tic">body <code>scaleId</code></td><td>the ticket</td></tr>
-      <tr><td>Weight unit</td><td id="vUom"></td><td><code>--uom</code></td><td>body <code>uom</code></td><td>the ticket's weights (lb, kg, TN or t)</td></tr>
+      <tr><td>Weight unit</td><td id="vUom"></td><td><code>--uom</code></td><td class="tic">body <code>uom</code> on each weight</td><td>the ticket</td></tr>
     </table>
   </div>
 
@@ -584,4 +584,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { SETUP, dividiaHeaders, sendTicket, getTicketPdf, sampleTicket, shown, guard, option, server };
+module.exports = { SETUP, dividiaHeaders, sendTicket, getTicketPdf, sampleTicket, weights, UOMS, shown, guard, option, server };
