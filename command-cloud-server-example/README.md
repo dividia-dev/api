@@ -63,6 +63,10 @@ The page has three parts:
    | Site id | `--location` | body `location.id` | the ticket |
    | Site name | `--location-name` | body `location.name` | the ticket |
    | Scale id | `--scale` | body `scaleId` | the ticket |
+   | Weight unit | `--uom` (optional: `lb`, the default, `kg`, `TN` or `t`) | body `uom` on the weights | the ticket |
+
+   Dividia reads these `uom` codes in any case: `lb`, `lbs`, `kg`, `kgs`; `TN`, `ton`, `tons` = US tons
+   (2,000 lb); `t`, `tonne`, `tonnes`, `MT` = metric tonnes (1,000 kg). Any other `uom` is kept and shown as sent.
 
    The page cannot change them. To use other values, stop `server.js` and start it again.
 2. **The two requests `server.js` sends to Dividia**, with the values in place.
@@ -122,6 +126,9 @@ it or give the file your own name; if your server sends no name, the browser mak
 Open the browser's network view while you press the buttons. The page calls only
 `localhost:8787/tester/...`. No request goes to Dividia from the browser, and neither the Customer ID
 nor the secret is in any request or response.
+
+`node --test server.test.js` (in this folder) checks the `--uom` choices: what each one sends, and that
+any other value stops the example before it starts. It sends nothing.
 
 ## If it does not work
 

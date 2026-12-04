@@ -66,7 +66,7 @@
   .tester .grp:first-of-type{border-top:0;padding-top:0;margin-top:6px}
   .field{margin:8px 0}
   .field label{display:block;font-size:12px;font-weight:600;color:#cbd5e1;margin-bottom:3px;font-family:var(--mono)}
-  .field input,.field textarea{width:100%;background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:8px;padding:7px 10px;font-family:var(--mono);font-size:12.5px}
+  .field input,.field textarea,.field select{width:100%;background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:8px;padding:7px 10px;font-family:var(--mono);font-size:12.5px}
   .field textarea{min-height:150px;resize:vertical;line-height:1.45}
   .row{display:flex;gap:10px;flex-wrap:wrap}
   .row .field{flex:1 1 200px;margin:8px 0 0}
@@ -187,6 +187,7 @@
   <span class="k">"scaleId"</span>: <span class="s">"&lt;scale-id&gt;"</span>
 }</pre>
     </details>
+    <p style="margin:0 0 14px;font-size:13px;color:var(--muted)"><b>Weight units.</b> Dividia reads these <code>uom</code> codes in any case: <code>lb</code>, <code>lbs</code>, <code>kg</code>, <code>kgs</code>; <code>TN</code>, <code>ton</code>, <code>tons</code> = US tons (2,000 lb); <code>t</code>, <code>tonne</code>, <code>tonnes</code>, <code>MT</code> = metric tonnes (1,000 kg). Any other <code>uom</code> is kept and shown as sent.</p>
 
     <div class="tester">
       <h3>Signing sandbox</h3>
@@ -219,6 +220,15 @@
       <div class="row">
         <div class="field"><label>uniqueId <span style="text-transform:none;font-weight:400;color:var(--faint)">(auto per send — we de-dup on it within the location.id)</span></label><input id="fUniqueId" spellcheck="false"></div>
         <div class="field"><label>ticketDateTime <span style="text-transform:none;font-weight:400;color:var(--faint)">(ISO-8601, defaults to now)</span></label><input id="fTicketDateTime" spellcheck="false"></div>
+      </div>
+      <div class="field">
+        <label for="fUom">weight unit <span style="text-transform:none;font-weight:400;color:var(--faint)">(rewrites the weights below: lb and TN keep the truck in lb, kg and t send it in kg)</span></label>
+        <select id="fUom">
+          <option value="lb" selected>lb: truck and quantity in lb</option>
+          <option value="kg">kg: truck and quantity in kg</option>
+          <option value="TN">TN: truck in lb, quantity in US tons</option>
+          <option value="t">t: truck in kg, quantity in metric tonnes</option>
+        </select>
       </div>
       <div class="field">
         <label>additional data <span style="text-transform:none;font-weight:400;color:var(--faint)">— rides onto the ticket as-is (vehicle, carrier, customer, project, product, orderId&hellip;)</span></label>
@@ -551,6 +561,32 @@ urllib.request.urlopen(req)</pre>
     return null;
   }
   function $(id){ return document.getElementById(id); }
+
+  // The weight unit choice: the sample's truck (80,000 / 30,000 lb) and product quantity in that uom. lb and TN keep the
+  // truck's weights in lb, kg and t send them in kg; the quantity is the net in lb, kg, US tons (TN) or metric tonnes (t).
+  // A body that is not valid JSON (mid-edit) is left as it is.
+  function weighed(grossLb, tareLb, uom){
+    var metric = uom === 'kg' || uom === 't';
+    var scale = function(lb){ return metric ? Math.round(lb * 0.45359237) : lb; };
+    var unit = metric ? 'kg' : 'lb';
+    var w = function(value){ return { value: value, uom: unit }; };
+    var net = scale(grossLb) - scale(tareLb);
+    var quantity = uom === 'TN' ? Math.round((grossLb - tareLb) / 2000 * 100) / 100 : uom === 't' ? Math.round(net / 1000 * 100) / 100 : net;
+    return { gross: w(scale(grossLb)), tare: w(scale(tareLb)), net: w(net), maxGVW: w(scale(80000)), quantity: { value: quantity, uom: uom } };
+  }
+  document.addEventListener('DOMContentLoaded', function(){
+    var pick = $('fUom');
+    if (!pick) return;
+    pick.addEventListener('change', function(){
+      var data;
+      try { data = JSON.parse($('fData').value); } catch (_) { return; }
+      if (!data || typeof data !== 'object') return;
+      var sent = weighed(80000, 30000, pick.value);
+      data.vehicle = Object.assign({}, data.vehicle, { gross: sent.gross, tare: sent.tare, net: sent.net, maxGVW: sent.maxGVW });
+      data.product = Object.assign({}, data.product, { quantity: sent.quantity });
+      $('fData').value = JSON.stringify(data, null, 2);
+    });
+  });
   function enc(s){ return new TextEncoder().encode(s); }
   function b64ToBytes(b64){
     var bin = atob(b64); var out = new Uint8Array(bin.length);

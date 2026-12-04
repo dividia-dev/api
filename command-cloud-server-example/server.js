@@ -26,6 +26,7 @@
 // Options:  --location <location.id>                 required: the site's location.id, as agreed with Dividia
 //           --location-name "<name>"                 required: the site's name, sent as location.name
 //           --scale <scaleId>                        required: the scale's scaleId, as agreed with Dividia
+//           --uom lb                                 the sample ticket's weight unit: lb (default), kg, TN or t
 //           --port 8787                              the port this example listens on
 //           --dividia https://api.cloud.dividia.net  Dividia's address (only Dividia changes this)
 'use strict';
@@ -175,21 +176,35 @@ const SAMPLE = {
   projects: ['Example Project', 'Sample Road Job', 'Demo Site Work', 'Test Foundation'],
   products: ['Fill dirt', 'Crushed stone', 'Concrete sand', 'Road base', 'Washed gravel'],
 };
+// The weight units Dividia reads (any case): lb, lbs, kg, kgs; TN, ton, tons = US tons (2,000 lb); t, tonne, tonnes, MT =
+// metric tonnes (1,000 kg). Any other uom is kept and shown as sent. --uom picks the sample's: lb and TN send the truck's
+// weights in lb, kg and t in kg; the product quantity is the net in that unit.
+const UOMS = ['lb', 'kg', 'TN', 't'];
+const UOM = option('--uom', 'lb');
+function weights(grossLb, tareLb, uom) {
+  const metric = uom === 'kg' || uom === 't';
+  const scale = (lb) => (metric ? Math.round(lb * 0.45359237) : lb);
+  const unit = metric ? 'kg' : 'lb';
+  const w = (value) => ({ value, uom: unit });
+  const net = scale(grossLb) - scale(tareLb);
+  const quantity = uom === 'TN' ? Math.round((grossLb - tareLb) / 2000 * 100) / 100 : uom === 't' ? Math.round(net / 1000 * 100) / 100 : net;
+  return { gross: w(scale(grossLb)), tare: w(scale(tareLb)), net: w(net), maxGVW: w(scale(80000)), quantity: { value: quantity, uom } };
+}
 function sampleTicket(setup) {
   const pick = (list) => { const at = Math.floor(Math.random() * list.length); return { at, name: list[at] }; };
   const truck = pick(SAMPLE.trucks), carrier = pick(SAMPLE.carriers), customer = pick(SAMPLE.customers);
   const project = pick(SAMPLE.projects), product = pick(SAMPLE.products);
   const gross = 70000 + Math.floor(Math.random() * 9000), tare = 26000 + Math.floor(Math.random() * 3000);
-  const pound = (value) => ({ value, uom: 'lb' });
+  const sent = weights(gross, tare, UOM);
   return {
     uniqueId: crypto.randomUUID(),                                   // new for every ticket
     ticketNumber: String(100000000 + Math.floor(Math.random() * 899999999)),
     ticketDateTime: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
-    vehicle: { id: 'VEH-' + (truck.at + 1), name: truck.name, autoId: 'AUTO-' + (truck.at + 1), gross: pound(gross), tare: pound(tare), net: pound(gross - tare), maxGVW: pound(80000) },
+    vehicle: { id: 'VEH-' + (truck.at + 1), name: truck.name, autoId: 'AUTO-' + (truck.at + 1), gross: sent.gross, tare: sent.tare, net: sent.net, maxGVW: sent.maxGVW },
     carrier: { id: 'CAR-' + (carrier.at + 1), name: carrier.name },
     customer: { id: 'CUS-' + (customer.at + 1), name: customer.name },
     project: { id: 'PRJ-' + (project.at + 1), name: project.name },
-    product: { id: 'PRD-' + (product.at + 1), name: product.name, quantity: pound(gross - tare) },
+    product: { id: 'PRD-' + (product.at + 1), name: product.name, quantity: sent.quantity },
     orderId: 'ORD-' + (1000 + Math.floor(Math.random() * 9000)),
     location: { id: setup.locationId, name: setup.locationName },      // picks the site at Dividia
     scaleId: setup.scaleId,                                          // picks the scale at Dividia
@@ -252,7 +267,7 @@ const server = http.createServer(async (req, res) => {
     // What the page shows as fixed values: the site and scale this server was started with.
     // Never the Customer ID or the secret.
     if (req.method === 'GET' && url.pathname === '/tester/setup') {
-      return sendJson(res, 200, { dividiaUrl: DIVIDIA, port: PORT, locationId: SETUP.locationId, locationName: SETUP.locationName, scaleId: SETUP.scaleId });
+      return sendJson(res, 200, { dividiaUrl: DIVIDIA, port: PORT, locationId: SETUP.locationId, locationName: SETUP.locationName, scaleId: SETUP.scaleId, uom: UOM });
     }
 
     // "Send a ticket": the page only says "send one". Every value is the server's.
@@ -370,6 +385,7 @@ const PAGE = `<!DOCTYPE html>
       <tr><td>Site id</td><td id="vLocationId"></td><td><code>--location</code></td><td class="tic">body <code>location.id</code></td><td>the ticket</td></tr>
       <tr><td>Site name</td><td id="vLocationName"></td><td><code>--location-name</code></td><td class="tic">body <code>location.name</code></td><td>the ticket</td></tr>
       <tr><td>Scale id</td><td id="vScaleId"></td><td><code>--scale</code></td><td class="tic">body <code>scaleId</code></td><td>the ticket</td></tr>
+      <tr><td>Weight unit</td><td id="vUom"></td><td><code>--uom</code></td><td class="tic">body <code>uom</code> on each weight</td><td>the ticket</td></tr>
     </table>
   </div>
 
@@ -533,8 +549,9 @@ const PAGE = `<!DOCTYPE html>
     $('startedWith').textContent = "export DIVIDIA_CUSTOMER_ID='...'     the Customer ID (not shown)\\n"
       + "export DIVIDIA_SECRET='whsec_...'    the customer secret (not shown)\\n"
       + 'node server.js --location ' + quote(v.locationId) + ' --location-name ' + quote(v.locationName) + ' --scale ' + quote(v.scaleId)
-      + (v.port === 8787 ? '' : ' --port ' + v.port) + (v.dividiaUrl === 'https://api.cloud.dividia.net' ? '' : ' --dividia ' + quote(v.dividiaUrl));
+      + (v.uom === 'lb' ? '' : ' --uom ' + v.uom) + (v.port === 8787 ? '' : ' --port ' + v.port) + (v.dividiaUrl === 'https://api.cloud.dividia.net' ? '' : ' --dividia ' + quote(v.dividiaUrl));
     $('vLocationId').textContent = v.locationId; $('vLocationName').textContent = v.locationName; $('vScaleId').textContent = v.scaleId;
+    $('vUom').textContent = v.uom;
     showRequests();
   });
 })();
@@ -548,6 +565,7 @@ if (require.main === module) {
   const HOW = `  export DIVIDIA_CUSTOMER_ID='the Customer ID Dividia gave you'\n  export DIVIDIA_SECRET='whsec_...'\n  node server.js --location <location.id> --location-name "<location.name>" --scale <scaleId>`;
   const stop = (problem) => { console.error(`${problem}\n\nRun it like this:\n${HOW}`); process.exit(1); };
   if (typeof fetch !== 'function' || typeof AbortSignal.timeout !== 'function') stop(`Node.js 18 or later is required. This is ${process.version}.`);
+  if (!UOMS.includes(UOM)) stop(`--uom must be one of ${UOMS.join(', ')}.`);
   const missing = ['DIVIDIA_CUSTOMER_ID', 'DIVIDIA_SECRET'].filter((name) => !process.env[name]);
   if (missing.length) stop(`${missing.join(' and ')} ${missing.length > 1 ? 'are' : 'is'} not set.`);
   // The shapes Dividia issues. A value with a line break or a stray character is refused here,
@@ -566,4 +584,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { SETUP, dividiaHeaders, sendTicket, getTicketPdf, sampleTicket, shown, guard, option, server };
+module.exports = { SETUP, dividiaHeaders, sendTicket, getTicketPdf, sampleTicket, weights, UOMS, shown, guard, option, server };
