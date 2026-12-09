@@ -1,0 +1,71 @@
+# gitleaks config: tests/test_secret_scan.sh runs gitleaks 8.30.1 (pinned by sha256) with this file on the commits a
+# branch adds (their diffs, a merge's own change, their messages, and pushed annotated tag messages); .githooks run it
+# on every commit and push. Files are read as text whatever the repo's committed .gitattributes says.
+#
+# It catches ACCIDENTAL leaks in what reaches the shared repo. The run that counts is on a fresh clone (the PR gate);
+# the local hooks are an early warning (anyone can --no-verify). Out of scope: a developer's own git settings and
+# attribute files (user, system or repo config such as color, diff prefixes, log format, core.bigFileThreshold or
+# i18n.logOutputEncoding; .git/info/attributes; the system gitattributes file), which can blind a local run.
+#
+# What it covers, exactly:
+#  1. gitleaks' own rules (useDefault): cloud keys, tokens and private keys with a known shape (AWS, GitHub, GitLab,
+#     Slack, Stripe, Google, SendGrid, Twilio, npm, OpenAI, Anthropic, Azure, JWTs, PEM private keys, ...) and its
+#     generic-api-key rule (high-entropy values on key/secret/token/password names).
+#  2. One rule of ours, password-assignment: a name that ends in password, passwd, pwd, pass, secret or token
+#     (optionally followed by key: SECRET_KEY, token_key) assigned a literal with =, : or =>, on LF or CRLF lines:
+#     - a quoted value of 4+ characters without spaces, anywhere ("sPassword":"...", password: '...', KEY = "...");
+#     - an unquoted value of 3+ characters that contains a digit or a symbol and ends the line (an optional ; and
+#       # comment may follow): .env, YAML, compose `- KEY=...`, Dockerfile `ENV KEY=...`, shell `export KEY=...`.
+#     A value starting with $ < { % ^ or ~ is a reference or a version range, not a literal, and is skipped.
+#     The same rule also catches the command and URL forms row 68 found leaked (4+ character values, any letters):
+#     - mysql, mysqldump, mariadb, ... with -p<pw>, -p'<pw>', -p"<pw>" or --password=<pw> in the same command
+#       (before any | ; or &);
+#     - a URL with a password: scheme://user:<pw>@host;
+#     - SQL PASSWORD('<pw>') or PASSWORD("<pw>") (here the value may contain spaces; one starting with ? is skipped too);
+#     - curl -u / -U / --user user:<pw> (quoted or not), as its own option (before any | ; or &);
+#     - sshpass -p <pw> (quoted or not, with or without a space), as sshpass's own option (before the command it
+#       runs: only sshpass options may come between: -e -E -v, and -d -f -P with an unquoted argument).
+#     In these forms too a value is 4+ characters, and one starting with $ < { or % is skipped; apart from PASSWORD(),
+#     a quoted value has no spaces.
+#  Not covered: a password in any other form (SQL IDENTIFIED BY '<pw>', a mysql option file, wget/http clients other
+#  than curl); any quoted value starting with $ < { or % (even in single quotes), or containing a space (except in
+#  PASSWORD()); sshpass with a quoted option argument before -p (sshpass -f "my file" -p <pw>); an unquoted
+#  assignment value made only of letters, _ and . (a plain word such as DB_PASSWORD=changeme, or code such as
+#  process.env.X), or one containing a quote, a backtick or , ; ( ) { } [ ] before its end, or followed by more text;
+#  combined short flags (curl -sku user:<pw>); Dockerfile's legacy `ENV KEY value` form; a URL password containing
+#  an unencoded / or @, or a URL with an empty user (redis://:<pw>@host); a nested annotated tag's inner message (only
+#  the pushed tag object's own message is scanned); any value shorter than 4 characters (3 for an unquoted
+#  assignment).
+#
+# Inherited from gitleaks 8.30.1 (its global allowlist; it applies to every rule, ours too; the self-test pins some):
+#  - values dropped: matching (?i)^true|false|null$ as gitleaks writes it, i.e. starting with "true", containing
+#    "false" or ending with "null"; one letter repeated, or only * or only . ; $1 or ${1}; $VAR or ${VAR} (all upper
+#    or all lower case letters and _); {{ var }}; ${{ env|github|secrets|vars.X }}; %VAR%; a one-letter printf verb
+#    (%s, %d); {} and {0} to {99}; @VAR@; /Users/<name>/... ; /bin|etc|home|opt|tmp|usr|var/... ; and any value containing
+#    the stopword abcdefghijklmnopqrstuvwxyz or 014df517-39d1-4453-b7b3-9930c563627c;
+#  - paths never scanned: any path containing gitleaks.toml (so this file); images (.bmp .gif .jpg .jpeg .png .svg
+#    .tif .tiff); fonts (.eot .otf .ttf .woff .woff2); .doc .docx .xls .xlsx .pdf .bin .socket .vsidx .v2 .suo .wsuo
+#    .pdb .exe .gltf (gitleaks also lists .dll, but its pattern never matches one: a text .dll is scanned); go.mod go.sum go.work go.work.sum; vendor/modules.txt; vendor/github.com|golang.org/x|
+#    google.golang.org|gopkg.in|istio.io|k8s.io|sigs.k8s.io/...; vendor/bundle and vendor/ruby; gradlew(.bat),
+#    gradle.lockfile, mvnw(.cmd), .mvn/wrapper/MavenWrapperDownloader.java; node_modules/ and bower_components/ at any
+#    depth; deno.lock, npm-shrinkwrap.json, package-lock.json, pnpm-lock.yaml, yarn.lock, Pipfile.lock, poetry.lock;
+#    angular/bootstrap/jquery(-ui)/plotly/swagger-ui*.js (and .min.js, .js.map); javascript.json; venv/, env/ and
+#    virtualenv/ lib dirs; python lib dirs (lib/python3.x, python/3.x/lib); *-<version>.dist-info/; *.gem;
+#    verification-metadata.xml; Database.refactorlog; a path whose last part is .git; and any file git or gitleaks
+#    finds binary (a NUL byte).
+#
+# A false alarm gets `gitleaks:allow` in a comment on that line. There are no custom exception lists. The scan
+# refuses a .gitleaksignore file, and a branch that changes this file, the scan script, its hooks or the committed
+# .gitattributes fails until
+# SECRET_SCAN_CONFIG_REVIEWED=1 says a reviewer read that diff (a changed config is also scanned with the base's copy).
+
+title = "dividia secret scan"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "password-assignment"
+description = "A literal assigned to a name ending in password/passwd/pwd/pass/secret/token (quoted anywhere; unquoted with a digit or symbol when it ends the line), or given to mysql -p, a URL user:pw@, SQL PASSWORD(), curl -u or sshpass -p"
+regex = '''(?im)(?:(?:^|[^\w.-])[\w.-]*(?:password|passwd|pwd|pass|secret|token)(?:[_-]?key)?["']?[ \t]*(?:=>|=|:)[ \t]*(?:"([^"\s$<{%^~][^"\s]{3,})"|'([^'\s$<{%^~][^'\s]{3,})'|([^\sA-Za-z_."'`$<{%^~,;(){}\[\]][^\s"'`,;(){}\[\]]{2,}|[^\s"'`$<{%^~,;(){}\[\]][^\s"'`,;(){}\[\]]+?[^\sA-Za-z_."'`,;(){}\[\]][^\s"'`,;(){}\[\]]*|[^\s"'`$<{%^~,;(){}\[\]][^\s"'`,;(){}\[\]]*?[^\sA-Za-z_."'`,;(){}\[\]][^\s"'`,;(){}\[\]]+)[ \t]*;?[ \t]*(?:#.*)?\r?$))|\b(?:mysql|mariadb)[\w-]*\b[^\n|;&]*?[ \t](?:(?-i:-p)|--password=)(?:"([^"\s$<{%][^"\s]{3,})"|'([^'\s$<{%][^'\s]{3,})'|([^\s"'`$<{%;|&()][^\s"'`;|&()]{3,}))|\b[a-z][a-z0-9+.-]*://[^\s/@:"'`]+:([^\s/@"'`$<{%][^\s/@"'`]{3,})@|\bpassword[ \t]*\([ \t]*(?:'([^'\s$<{%?][^'\n]{3,})'|"([^"\s$<{%?][^"\n]{3,})")[ \t]*\)|\bcurl\b[^\n|;&]*?[ \t](?:-u|--user)(?:[ \t]+|=)?(?:"[^"\s:]*:([^"\s$<{%][^"\s]{3,})"|'[^'\s:]*:([^'\s$<{%][^'\s]{3,})'|[^\s"':;|&]*:([^\s"'`$<{%;|&()][^\s"'`;|&()]{3,}))|\bsshpass(?-i:(?:[ \t]+(?:-[eEv]\S*|-[dfP](?:[ \t]*[^-\s]\S*)?))*)[ \t]+(?-i:-p)[ \t]*(?:"([^"\s$<{%][^"\s]{3,})"|'([^'\s$<{%][^'\s]{3,})'|([^\s"'`$<{%;|&()][^\s"'`;|&()]{3,}))'''
+keywords = ["pass", "pwd", "secret", "token", "mysql", "mariadb", "://", "curl", "sshpass"]

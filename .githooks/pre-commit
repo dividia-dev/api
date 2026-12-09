@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+#
+# .githooks/pre-commit
+#
+# Stops a commit that adds a credential: tests/test_secret_scan.sh --staged (gitleaks, pinned, with
+# .gitleaks.toml). The same scan runs on the PR's commits in the test gate; this catches it before the commit.
+#
+# Activated per-clone via:    git config core.hooksPath .githooks
+# Not a credential? Put gitleaks:allow in a comment on that line. Skip once: git commit --no-verify
+exec bash "$(git rev-parse --show-toplevel)/tests/test_secret_scan.sh" --staged

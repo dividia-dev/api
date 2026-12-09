@@ -398,3 +398,13 @@ For questions or issues:
 ---
 
 **Dividia Corporation**
+
+## Secret scan
+
+`tests/test_secret_scan.sh` (gitleaks, pinned by sha256; what it covers is listed in `.gitleaks.toml`'s header)
+fails on a credential in the commits a branch adds. Turn on the hooks once per clone with
+`git config core.hooksPath .githooks`: `.githooks/pre-commit` scans each commit and `.githooks/pre-push` each push.
+Run the PR scan with `bash tests/test_secret_scan.sh` (it needs the repo's history and origin's base branch).
+A false alarm gets `gitleaks:allow` in a comment on that line; a `.gitleaksignore` file is refused. It catches
+accidental leaks in what reaches the shared repo; a developer's own git settings are out of scope. A branch that
+changes the scan, its hooks or `.gitattributes` fails until `SECRET_SCAN_CONFIG_REVIEWED=1` (after a reviewer reads it).
