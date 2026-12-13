@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+#
+# .githooks/pre-push
+#
+# Stops a push that carries a credential: tests/test_secret_scan.sh --pre-push scans the commits being pushed,
+# including ones the pre-commit hook never saw (cherry-pick, rebase, revert, a clean merge, --no-verify).
+#
+# Activated per-clone via:    git config core.hooksPath .githooks
+# Not a credential? Put gitleaks:allow in a comment on that line. Skip once: add --no-verify to the push.
+exec bash "$(git rev-parse --show-toplevel)/tests/test_secret_scan.sh" --pre-push "$1"
