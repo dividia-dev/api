@@ -23,6 +23,8 @@
 # nothing else is. Values are random per run and the templates are split with @@, so this file holds no credential
 # and scans clean itself. The gate test runs the hooks for real and checks the refusals below.
 #
+# Settings: a commit is scanned with the staged .gitleaks.toml and a pushed or ranged commit with its own committed
+# copy, never the working copy (an unstaged edit changes nothing).
 # Output names file:line, rule and commit only, never a value or the line around it. A .gitleaksignore file is
 # refused (gitleaks would silently drop findings with it). A branch that changes .gitleaks.toml is also scanned with
 # its base's copy; a branch that changes the scan itself (.gitleaks.toml, this script, the hooks, .gitattributes) fails until
@@ -48,6 +50,23 @@ cleanup() { rm -rf "$WORK"; }
 trap cleanup EXIT
 
 die() { echo "secret-scan: $*" >&2; exit 2; }
+
+# The scan's settings come from what is being judged, never from the working copy (Ryan, 12-09): a commit is scanned
+# with the staged .gitleaks.toml, a pushed or ranged commit with its own committed copy, as the gate's fresh clone
+# does. One that has none (a branch from before the scanner, such as an old release branch, or a tag of a tree) uses
+# HEAD's committed copy, else the base branch's; with none of those the scan stops.
+read_config() {  # rev out ("" = the index): only a non-empty blob counts (an intent-to-add entry is empty; a tree or
+    git -C "$ROOT" cat-file blob "$1:.gitleaks.toml" > "$2" 2>/dev/null && [[ -s "$2" ]]  # a gitlink is not a blob)
+}
+find_config() {  # rev out ("" = the index); fails when none of the three has one
+    local rev
+    for rev in "$1" HEAD $(default_base "$ROOT"); do read_config "$rev" "$2" && return 0; done
+    return 1
+}
+config_for() {  # rev out ("" = the index)
+    find_config "$1" "$2" ||
+        die "no committed .gitleaks.toml at ${1:-the index}$([[ $1 == HEAD ]] || echo ', HEAD') or the base branch (git fetch origin?)"
+}
 
 sha256() {
     if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
@@ -207,11 +226,11 @@ scan_commits() {  # repo base tip label revs...
         SCANNER_CHANGED="$(git -C "$repo" diff --name-only "$base" "$tip" -- "${SCANNER_FILES[@]}" | tr '\n' ' ')"
     fi
     refuse_ignore_file "$repo" "$@"
-    scan_revs_with "$repo" "$CONFIG" head "$@"
+    config_for "$tip" "$WORK/tip.toml"
+    scan_revs_with "$repo" "$WORK/tip.toml" head "$@"
     reports+=("$WORK/head-diff.json" "$WORK/head-msg.json")
-    if [[ -n "$base" ]] && git -C "$repo" cat-file -e "$base:.gitleaks.toml" 2>/dev/null; then
-        git -C "$repo" show "$base:.gitleaks.toml" > "$WORK/base.toml"
-        if ! cmp -s "$WORK/base.toml" "$CONFIG"; then
+    if [[ -n "$base" ]] && read_config "$base" "$WORK/base.toml"; then
+        if ! cmp -s "$WORK/base.toml" "$WORK/tip.toml"; then
             scan_revs_with "$repo" "$WORK/base.toml" base "$@"
             reports+=("$WORK/base-diff.json" "$WORK/base-msg.json")
         fi
@@ -254,7 +273,8 @@ scan_pre_push() {  # remote (the hook's $1): only commits that remote's tracking
         [[ -n "$local_sha" && "$local_sha" != "$ZERO_SHA" ]] || continue
         local revs base
         if [[ "$(git -C "$ROOT" cat-file -t "$local_sha" 2>/dev/null)" == tag ]]; then
-            scan_tag_message "$ROOT" "$CONFIG" "$local_sha" "$WORK/tagmsg.json"
+            config_for "$local_sha^{commit}" "$WORK/tag.toml"
+            scan_tag_message "$ROOT" "$WORK/tag.toml" "$local_sha" "$WORK/tagmsg.json"
             if ! print_findings "$WORK/tagmsg.json"; then fix_hint; echo "FAIL: secret scan, push of $local_ref"; failed=1; fi
         fi
         if [[ "$remote_sha" != "$ZERO_SHA" ]] && git -C "$ROOT" cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
@@ -279,12 +299,14 @@ scan_pre_push() {  # remote (the hook's $1): only commits that remote's tracking
 scan_staged() {
     refuse_ignore_file "$ROOT"
     local reports=("$WORK/staged.json") rc=0
-    (cd "$ROOT" && "$GITLEAKS" git --no-banner --redact --exit-code 0 --pre-commit --staged --config "$CONFIG" \
+    # The staged copy; a staged deletion (or an empty, intent-to-add entry) falls back to HEAD's, then the base's.
+    config_for "" "$WORK/staged.toml"
+    (cd "$ROOT" && "$GITLEAKS" git --no-banner --redact --exit-code 0 --pre-commit --staged --config "$WORK/staged.toml" \
         --report-format json --report-path "$WORK/staged.json" . >"$WORK/staged.log" 2>&1) || rc=$?
     [[ $rc -eq 0 && -f "$WORK/staged.json" ]] || die "gitleaks failed (exit $rc) on the staged change"
-    # A staged edit to .gitleaks.toml: the staged change is also scanned with the committed copy.
-    if git -C "$ROOT" cat-file -e HEAD:.gitleaks.toml 2>/dev/null && ! git -C "$ROOT" diff --cached --quiet -- .gitleaks.toml; then
-        git -C "$ROOT" show HEAD:.gitleaks.toml > "$WORK/head.toml"
+    # A staged edit to .gitleaks.toml: the staged change is also scanned with HEAD's copy (the base's if HEAD has none;
+    # neither exists on the commit that first adds the scanner).
+    if find_config HEAD "$WORK/head.toml" && ! cmp -s "$WORK/head.toml" "$WORK/staged.toml"; then
         (cd "$ROOT" && "$GITLEAKS" git --no-banner --redact --exit-code 0 --pre-commit --staged --config "$WORK/head.toml" \
             --report-format json --report-path "$WORK/staged-head.json" . >>"$WORK/staged.log" 2>&1) || die "gitleaks failed on the staged change"
         reports+=("$WORK/staged-head.json")
@@ -320,7 +342,8 @@ PY
 
 scan_history() {
     local rc=0
-    "$GITLEAKS" git --no-banner --redact --config "$CONFIG" --log-opts="--all $DIFF_MERGES" \
+    config_for HEAD "$WORK/history.toml"
+    "$GITLEAKS" git --no-banner --redact --config "$WORK/history.toml" --log-opts="--all $DIFF_MERGES" \
         --report-format json --report-path "$WORK/history.json" "$ROOT" >/dev/null 2>&1 || rc=$?
     [[ -s "$WORK/history.json" ]] || die "gitleaks wrote no report (exit $rc)"
     python3 -I - "$WORK/history.json" "$ROOT" <<'PY'
@@ -630,6 +653,66 @@ gate_test() {
     grep -q 'gitleaksignore' "$out" || fail "the .gitleaksignore refusal does not say why"
     rm "$repo/.gitleaksignore"
 
+    # The settings come from what is judged, never the working copy. A staged extra rule applies (the control); the
+    # same rule unstaged changes no verdict at commit, push or range; an unstaged allow-all hides nothing staged,
+    # pushed, ranged or in a pushed tag's message; a staged allow-all one is also checked with HEAD's copy, or the base
+    # branch's when HEAD has none (staged in full or intent-to-add); one push of two refs scans each with its own.
+    allow_all() { printf '[extend]\nuseDefault = true\n[[allowlists]]\nregexes = [".*"]\n' > "$repo/.gitleaks.toml"; }
+    stricter() { printf '\n[[rules]]\nid = "marker"\nregex = "ZQXMARK[0-9]{6}"\n' >> "$repo/.gitleaks.toml"; }
+    stricter; printf 'note ZQXMARK%s\n' 482913 > "$repo/marker.txt"; git -C "$repo" add .gitleaks.toml marker.txt
+    if git -C "$repo" commit -q -m marker >"$out" 2>&1; then fail "a staged extra rule did not apply"; fi
+    grep -q 'marker.txt:1  marker' "$out" || fail "the staged extra rule's refusal does not name marker.txt:1"
+    git -C "$repo" restore --staged .gitleaks.toml
+    git -C "$repo" commit -q -m marker >"$out" 2>&1 || fail "an unstaged .gitleaks.toml edit changed the pre-commit verdict"
+    pre_push "$pushed" >"$out" 2>&1 || fail "an unstaged .gitleaks.toml edit changed the pre-push verdict"
+    (cd "$repo" && SECRET_SCAN_BASE="$pushed" bash tests/test_secret_scan.sh --range) >"$out" 2>&1 ||
+        fail "an unstaged .gitleaks.toml edit changed the range verdict"
+    git -C "$repo" reset -q --hard HEAD~1
+    allow_all; git -C "$repo" tag -a v3 -m "release $(token)" "$pushed"
+    if pre_push "$ZERO_SHA" refs/tags/v3 "$(git -C "$repo" rev-parse v3)" >"$out" 2>&1; then
+        fail "an unstaged .gitleaks.toml edit hid a pushed tag message"
+    fi
+    git -C "$repo" tag -d v3 >/dev/null
+    leak_line > "$repo/unstaged.env"; git -C "$repo" add unstaged.env
+    if git -C "$repo" commit -q -m "unstaged config" >"$out" 2>&1; then fail "an unstaged .gitleaks.toml edit hid a staged credential"; fi
+    grep -q 'unstaged.env:1  password-assignment' "$out" || fail "under an unstaged config edit, pre-commit does not name unstaged.env:1"
+    git -C "$repo" commit -q --no-verify -m "unstaged config"
+    if pre_push "$pushed" >"$out" 2>&1; then fail "an unstaged .gitleaks.toml edit hid a pushed credential"; fi
+    grep -q 'unstaged.env:1  password-assignment' "$out" || fail "under an unstaged config edit, pre-push does not name unstaged.env:1"
+    if (cd "$repo" && SECRET_SCAN_BASE="$pushed" bash tests/test_secret_scan.sh --range) >"$out" 2>&1; then
+        fail "an unstaged .gitleaks.toml edit hid a credential in the range"
+    fi
+    grep -q 'unstaged.env:1  password-assignment' "$out" || fail "under an unstaged config edit, the range scan does not name unstaged.env:1"
+    git -C "$repo" reset -q --hard HEAD~1
+    allow_all; leak_line > "$repo/staged.env"; git -C "$repo" add .gitleaks.toml staged.env
+    if git -C "$repo" commit -q -m "staged config" >"$out" 2>&1; then fail "a staged allow-all .gitleaks.toml hid a staged credential"; fi
+    grep -q 'staged.env:1  password-assignment' "$out" || fail "under a staged config edit, pre-commit does not name staged.env:1"
+    git -C "$repo" reset -q --hard HEAD; rm -f "$repo/staged.env"
+    git -C "$repo" rm -q .gitleaks.toml; git -C "$repo" commit -q --no-verify -m "drop config"
+    allow_all; git -C "$repo" add -N .gitleaks.toml; leak_line > "$repo/noconf.env"; git -C "$repo" add noconf.env
+    if git -C "$repo" commit -q -m "intent-to-add config" >"$out" 2>&1; then
+        fail "with HEAD's .gitleaks.toml deleted, an intent-to-add one hid a staged credential"
+    fi
+    grep -q 'noconf.env:1  password-assignment' "$out" || fail "the intent-to-add case does not name noconf.env:1"
+    git -C "$repo" update-ref -d refs/remotes/origin/main  # no base copy either: an empty (intent-to-add) one is not settings
+    rc=0; (cd "$repo" && bash tests/test_secret_scan.sh --staged) >"$out" 2>&1 || rc=$?
+    [[ $rc -eq 2 ]] && grep -q 'no committed .gitleaks.toml' "$out" ||
+        fail "an empty intent-to-add .gitleaks.toml, with no committed copy anywhere, did not stop the scan (exit $rc)"
+    git -C "$repo" update-ref refs/remotes/origin/main "$pushed"
+    git -C "$repo" add .gitleaks.toml
+    if git -C "$repo" commit -q -m "re-add config" >"$out" 2>&1; then
+        fail "with HEAD's .gitleaks.toml deleted, a staged allow-all one hid a staged credential"
+    fi
+    grep -q 'noconf.env:1  password-assignment' "$out" || fail "the re-added config case does not name noconf.env:1"
+    git -C "$repo" reset -q --hard HEAD~1
+    git -C "$repo" checkout -q -b strict; stricter; git -C "$repo" commit -q --no-verify -am "extra rule"
+    local strict; strict="$(git -C "$repo" rev-parse HEAD)"; git -C "$repo" checkout -q main
+    printf 'note ZQXMARK%s\n' 482913 > "$repo/marker.txt"; git -C "$repo" add marker.txt; git -C "$repo" commit -q --no-verify -m marker
+    printf '%s\n' "refs/heads/strict $strict refs/heads/strict $ZERO_SHA" "refs/heads/main $(git -C "$repo" rev-parse HEAD) refs/heads/main $pushed" |
+        (cd "$repo" && SECRET_SCAN_CONFIG_REVIEWED=1 "$hooks/pre-push" origin "file://$WORK/remote.git") >"$out" 2>&1 ||
+        fail "one push of two refs scanned the second with the first ref's settings"
+    git -C "$repo" reset -q --hard HEAD~1; git -C "$repo" branch -q -D strict
+
     # A branch that allowlists everything and adds a credential: caught with the base's config, and flagged as a config change.
     local base; base="$(git -C "$repo" rev-parse HEAD)"
     printf '[extend]\nuseDefault = true\n[[allowlists]]\nregexes = [".*"]\n' > "$repo/.gitleaks.toml"
@@ -657,7 +740,7 @@ gate_test() {
         fail "a .gitattributes change passed without SECRET_SCAN_CONFIG_REVIEWED"
     fi
     grep -q ".gitattributes" "$out" || fail "the scanner-change refusal does not name .gitattributes"
-    echo "PASS: gate test (hooks with a -diff .gitattributes, .gitattributes changes need review, merges, other remotes, tags, empty push, no merge base, concurrent runs, no download, .gitleaksignore, weakened config, scanner changes need review)"
+    echo "PASS: gate test (hooks with a -diff .gitattributes, .gitattributes changes need review, merges, other remotes, tags, empty push, no merge base, concurrent runs, no download, .gitleaksignore, settings from the staged/committed copy not the working copy, weakened config, scanner changes need review)"
 }
 
 ensure_git
