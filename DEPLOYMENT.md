@@ -187,3 +187,13 @@ Without step 1, the browser will silently block connections to the NVR. The cert
 - HTTPS pages cannot access HTTP NVRs
 - Use HTTP version for local network access
 - Use HTTPS version for remote access
+
+## Build with the shared player
+
+For a release, run `python3 build-demo.py staging dist-staging` or
+`python3 build-demo.py production dist-production` with OpenSSL installed.
+Choose a fresh destination each time. Publish the resulting directory as
+the static site. The build verifies the signed channel and widget digest.
+Existing pages still load WSPlayer.js from the same directory. The Command
+Cloud server example is copied unchanged. Branch-based Pages hosting skips
+the build and continues using the checked-in example widget.
