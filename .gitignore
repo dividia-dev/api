@@ -7,3 +7,7 @@
 # Node deps & logs (if ever added)
 node_modules/
 *.log
+
+# Generated demo packages
+/dist-staging/
+/dist-production/
