@@ -187,3 +187,25 @@ Without step 1, the browser will silently block connections to the NVR. The cert
 - HTTPS pages cannot access HTTP NVRs
 - Use HTTP version for local network access
 - Use HTTPS version for remote access
+
+## Build with the shared player
+
+For a release, run `python3 build-demo.py staging dist-staging` or
+`python3 build-demo.py production dist-production` with OpenSSL installed.
+Choose a fresh destination each time. Publish the resulting directory as
+the static site. The build verifies the signed channel and widget digest.
+Existing pages still load WSPlayer.js from the same directory. The Command
+Cloud server example is copied unchanged. Branch-based Pages hosting skips
+the build and continues using the checked-in example widget.
+
+### Verify an upgrade
+
+Run `bash tests/browser.sh` on a Linux Docker builder. It runs the Command
+server example tests and compares the copied files with the source. Chrome
+then opens cloud-api-demo-v3.html twice, once from the checkout and once
+from a fresh staging package. A simulated socket checks the connection URL,
+a terminal server stop, restart and teardown without using credentials.
+
+After deploying the generated directory, check
+`globalThis.DividiaWebPlayerVersion` in the browser console. Confirm live
+video with an authorized camera. To revert, redeploy the previous directory.

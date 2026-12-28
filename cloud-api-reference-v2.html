@@ -454,7 +454,7 @@ WSPlayer.create(<span class="string">'cam1'</span>, { ..., noOverlay: [<span cla
 <span class="keyword">const</span> player = WSPlayer.create(<span class="string">'container-id'</span>, options);</pre>
 
     <div class="info">
-        <strong>Custom Implementation:</strong> If you need to implement WebSocket H.264 streaming without using WSPlayer.js, refer to the <code>WSPlayer.js</code> source code for a complete working implementation including codec detection and decoder management.
+        <strong>Custom Implementation:</strong> The packaged <code>WSPlayer.js</code> is minified. For a custom H.264 client, use the WebSocket protocol documented here and handle NAL parsing, codec detection, and decoder management in your client.
     </div>
 
     <div class="warning">
